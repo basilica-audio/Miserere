@@ -594,3 +594,46 @@ TEST_CASE ("Slap: reset() clears the delay line (no stale echo after reset)", "[
 
     CHECK (findFirstEchoIndex (silence, 0, 1.0e-6f) == -1);
 }
+
+// Issue #58: the delay time is smoothed per sample, so a Slap Time change must
+// render the same whatever block size the host uses.
+TEST_CASE ("Slap: a delay-time change glides independently of the block size", "[dsp][slap][automation]")
+{
+    constexpr int totalSamples = 16384;
+    constexpr int changeAt = 8192;
+
+    const auto render = [] (int blockSize)
+    {
+        SlapDelay slap;
+        slap.setDelayMs (40.0f);
+        slap.setWobbleProportion (0.0f);
+        slap.setAgeProportion (0.0f);
+        slap.prepare (makeTestSpec (1, blockSize));
+
+        juce::AudioBuffer<float> out (1, totalSamples);
+        TestHelpers::fillWithSine (out, testSampleRate, 440.0, 0.5f);
+
+        for (int start = 0; start < totalSamples; start += blockSize)
+        {
+            if (start == changeAt)
+                slap.setDelayMs (160.0f);
+
+            float* channel[] = { out.getWritePointer (0, start) };
+            juce::dsp::AudioBlock<float> block (channel, 1, static_cast<size_t> (blockSize));
+            slap.process (block);
+        }
+
+        return out;
+    };
+
+    const auto large = render (512);
+    const auto small = render (32);
+
+    float worst = 0.0f;
+
+    for (int sample = 0; sample < totalSamples; ++sample)
+        worst = std::max (worst, std::abs (large.getSample (0, sample) - small.getSample (0, sample)));
+
+    CHECK (worst < 1.0e-4f);
+}
+
