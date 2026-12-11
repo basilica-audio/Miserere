@@ -156,10 +156,12 @@ void SlapDelay::process (juce::dsp::AudioBlock<float>& block) noexcept
     if (numSamples == 0 || numChannels == 0 || bufferLength <= 0)
         return;
 
-    // Parameters advance once per block (block-rate coefficient updates,
-    // the standard suite compromise); the wobble modulation itself is
-    // per-sample (control-rate generated, linearly upsampled).
-    const auto delayMs = juce::jlimit (minDelayMs, maxDelayMs, delayMsSmoothed.skip (static_cast<int> (numSamples)));
+    // Coefficient-style parameters advance once per block (the standard
+    // suite compromise). The delay time advances per sample in the loop
+    // below, so the read head glides like tape instead of jumping at block
+    // boundaries; only the wobble depth takes its block-end value.
+    auto delayAtBlockEnd = delayMsSmoothed;
+    const auto delayMs = juce::jlimit (minDelayMs, maxDelayMs, delayAtBlockEnd.skip (static_cast<int> (numSamples)));
     const auto tone01 = juce::jlimit (0.0f, 1.0f, toneSmoothed.skip (static_cast<int> (numSamples)));
     const auto wobble01 = juce::jlimit (0.0f, 1.0f, wobbleSmoothed.skip (static_cast<int> (numSamples)));
     const auto age01 = juce::jlimit (0.0f, 1.0f, ageSmoothed.skip (static_cast<int> (numSamples)));
@@ -185,7 +187,6 @@ void SlapDelay::process (juce::dsp::AudioBlock<float>& block) noexcept
     for (size_t channel = 0; channel < channelsToProcess; ++channel)
         recordSaturators[channel].prepareBlock (satDriveLinear, recordSatBias, satCompensation);
 
-    const auto delayTargetSamples = static_cast<double> (delayMs) * 0.001 * sampleRate;
     flutter.setDepth (wobble01, static_cast<double> (delayMs) * 0.001);
 
     const auto hissGain = age01 * juce::Decibels::decibelsToGain (hissLevelDb);
@@ -202,6 +203,8 @@ void SlapDelay::process (juce::dsp::AudioBlock<float>& block) noexcept
         // Wow/flutter: tau(t) = tau_target / (1 + m(t)). m == 0 exactly at
         // wobble 0 (structurally off).
         const auto m = flutter.getNext();
+        const auto delayTargetSamples = static_cast<double> (juce::jlimit (minDelayMs, maxDelayMs, delayMsSmoothed.getNextValue()))
+                                        * 0.001 * sampleRate;
         const auto delayNow = delayTargetSamples / (1.0 + m);
 
         // One shared noise value per sample (one machine) - generated only
