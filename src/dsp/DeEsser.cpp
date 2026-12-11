@@ -78,6 +78,11 @@ void DeEsser::process (juce::dsp::AudioBlock<float>& block) noexcept
         auto& envelope = envelopeState[channel];
         auto& filter = detectorFilters[channel];
 
+        // Squaring an extreme but finite sample overflows, and an infinite
+        // envelope would never release.
+        if (! std::isfinite (envelope))
+            envelope = 0.0f;
+
         for (size_t sample = 0; sample < numSamples; ++sample)
         {
             const auto inputSample = data[sample];

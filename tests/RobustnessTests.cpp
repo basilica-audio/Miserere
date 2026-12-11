@@ -7,7 +7,7 @@
 #include <limits>
 #include <random>
 
-// Guarantee 9: NaN/Inf sweep -> finite output with state recovery after
+// Guarantee 9: NaN/Inf sweep -> finite output with state recovery without a
 // reset(), and the Release-safe oversized-block clamp - plus the
 // suite-standard robustness battery (silence, denormals, zero-sample
 // blocks, extreme parameters, rapid automation).
@@ -84,7 +84,7 @@ TEST_CASE ("NaN input produces finite output", "[robustness][nan]")
     CHECK (TestHelpers::allSamplesFinite (buffer));
 }
 
-TEST_CASE ("Inf input produces finite output, and state recovers after reset()", "[robustness][nan][reset]")
+TEST_CASE ("Inf input produces finite output, and audio returns without a reset()", "[robustness][nan]")
 {
     MiserereAudioProcessor processor;
     bringUpAllBusses (processor);
@@ -105,8 +105,6 @@ TEST_CASE ("Inf input produces finite output, and state recovers after reset()",
         CHECK_NOTHROW (processor.processBlock (buffer, midi));
         CHECK (TestHelpers::allSamplesFinite (buffer));
     }
-
-    CHECK_NOTHROW (processor.reset());
 
     double totalRms = 0.0;
 
@@ -589,9 +587,7 @@ TEST_CASE ("Feedback engines: carrier and RC states recover from a NaN/Inf burst
         CHECK_NOTHROW (processor.processBlock (buffer, midi));
     }
 
-    processor.reset();
-
-    // Post-recovery the engine must render normally again - a stuck carrier
+    // No reset(): hosts are not obliged to call one. The engine must render normally again - a stuck carrier
     // would show up as a collapsed or absent output here.
     double peak = 0.0;
 

@@ -113,6 +113,12 @@ void FetCompressor::process (juce::dsp::AudioBlock<float>& block,
         if (! std::isfinite (dcState))
             dcState = 0.0f;
 
+        // A finite sample above ~1.8e19 overflows when squared. An infinite
+        // envelope never releases and holds the gain at zero, with a finite
+        // output that the engine's non-finite check cannot see.
+        if (! std::isfinite (envelope))
+            envelope = 0.0f;
+
         for (size_t sample = 0; sample < numSamples; ++sample)
         {
             const auto inputSample = data[sample];

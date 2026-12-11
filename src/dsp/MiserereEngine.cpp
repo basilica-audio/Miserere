@@ -139,6 +139,19 @@ void MiserereEngine::process (juce::dsp::AudioBlock<float>& block,
 
     auto workingBlock = block.getSubBlock (0, numSamples).getSubsetChannelBlock (0, numChannels);
 
+    // Non-finite input is replaced by 0 before any module sees it: filter
+    // memory, envelopes and delay lines are recursive and would otherwise
+    // keep a single NaN/Inf until reset() (issue #57). Finite samples are
+    // not touched.
+    for (size_t channel = 0; channel < numChannels; ++channel)
+    {
+        auto* data = workingBlock.getChannelPointer (channel);
+
+        for (size_t sample = 0; sample < numSamples; ++sample)
+            if (! std::isfinite (data[sample]))
+                data[sample] = 0.0f;
+    }
+
     // External sidechain (issue #23): trim the host's key to this block's
     // length. Anything unusable - absent bus, disabled bus, no channels, a
     // short key - degrades silently to internal detection rather than
@@ -221,7 +234,10 @@ void MiserereEngine::process (juce::dsp::AudioBlock<float>& block,
     // Sum the direct path and the four busses back into the working block
     // (the host's own buffer memory), applying the per-sample-smoothed
     // fader gains (each further scaled by the Parallel macro trim - the
-    // "VCA ride back" gesture), and sanitise any non-finite sample to 0.
+    // "VCA ride back" gesture). A non-finite sum means some module's state
+    // has overflowed; it is handled after the output stages below.
+    bool stateIsPoisoned = false;
+
     for (size_t sample = 0; sample < numSamples; ++sample)
     {
         const auto parallelTrimNow = parallelTrimSmoothed.getNextValue();
@@ -240,7 +256,8 @@ void MiserereEngine::process (juce::dsp::AudioBlock<float>& block,
             for (size_t bus = 0; bus < static_cast<size_t> (numBusses); ++bus)
                 sum += busBlocks[bus].getChannelPointer (channel)[sample] * faderGain[bus];
 
-            out[sample] = std::isfinite (sum) ? sum : 0.0f;
+            stateIsPoisoned = stateIsPoisoned || ! std::isfinite (sum);
+            out[sample] = sum;
         }
     }
 
@@ -250,4 +267,21 @@ void MiserereEngine::process (juce::dsp::AudioBlock<float>& block,
     // Final safety stage (issue #24): OFF by default and a bit-exact
     // bypass while off, so the default path still ends at the Out Trim.
     outputLimiter.process (workingBlock);
+
+    // Finite but extreme input can still overflow inside the chain. Clearing
+    // the block alone would leave the overflowed state in place, so every
+    // module is reset as well (allocation-free).
+    for (size_t channel = 0; channel < numChannels && ! stateIsPoisoned; ++channel)
+    {
+        const auto* data = workingBlock.getChannelPointer (channel);
+
+        for (size_t sample = 0; sample < numSamples; ++sample)
+            stateIsPoisoned = stateIsPoisoned || ! std::isfinite (data[sample]);
+    }
+
+    if (stateIsPoisoned)
+    {
+        reset();
+        workingBlock.clear();
+    }
 }

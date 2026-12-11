@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
 #include <new>
 
 // Real-time-safety guarantee: processBlock() must not touch the heap once
@@ -321,4 +322,30 @@ TEST_CASE ("Colour swaps allocate nothing mid-stream (crush style, FET character
     }
 
     CHECK (AllocationGuard::allocationCount() == 0);
+}
+
+// Issue #57: the recovery path (state reset after an overflow) runs on the
+// audio thread too.
+TEST_CASE ("The overflow recovery path performs zero heap allocations", "[robustness][realtime][allocation][recovery]")
+{
+    MiserereAudioProcessor processor;
+    bringUpAllBusses (processor);
+    setParam (processor, ParamIDs::inTrim, 12.0f);
+    processor.prepareToPlay (48000.0, 512);
+
+    juce::AudioBuffer<float> buffer (2, 512);
+    TestHelpers::fillWithSine (buffer, 48000.0, 440.0, 0.5f);
+    juce::MidiBuffer midi;
+
+    for (int warmup = 0; warmup < 4; ++warmup)
+        processor.processBlock (buffer, midi);
+
+    for (int channel = 0; channel < 2; ++channel)
+        juce::FloatVectorOperations::fill (buffer.getWritePointer (channel), std::numeric_limits<float>::max(), 512);
+
+    AllocationGuard::reset();
+    processor.processBlock (buffer, midi);
+    const auto allocations = AllocationGuard::allocationCount();
+
+    CHECK (allocations == 0);
 }

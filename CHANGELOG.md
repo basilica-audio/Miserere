@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - one non-finite input sample no longer silences the plugin (#57)
+
+*Sound-changing at non-neutral settings: no. Finite input renders exactly as before.*
+
+- A single NaN or Inf input sample could stay in the Slap delay line and the filter states, which
+  muted the whole output, direct path included, until the host called `reset()`. Non-finite input
+  is now replaced by 0 before it reaches any module.
+- If extreme but finite input overflows inside the chain, the block is cleared and the DSP state
+  is reset.
+- An extreme sample on the input or the sidechain key can no longer leave the Direct FET shut or a
+  de-esser reducing permanently.
+
 ### Security
 
 - **JUCE bumped from 8.0.14 to 8.0.18-security.** The four upstream releases since 8.0.14 are
