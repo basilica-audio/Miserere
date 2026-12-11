@@ -197,8 +197,10 @@ pattern as v1's solo-exclusivity listener.
 ### Oversized-block guard, NaN/Inf policy
 
 Unchanged from v1: `processBlock` chunks any buffer larger than the `prepareToPlay` promise
-into engine-sized pieces (a real Release-safe clamp); the engine's summing stage sanitises
-non-finite samples to 0; `reset()` clears every module's state (filters, envelopes, opto
+into engine-sized pieces (a real Release-safe clamp); the engine replaces non-finite input
+samples with 0 before any module sees them, and if the chain still produces a non-finite
+sample (overflow from extreme input) it clears the block and resets itself (#57); `reset()`
+clears every module's state (filters, envelopes, opto
 memory, and now three delay lines - Slap's plus Spread's two micro-pitch voices).
 
 ## v0.5.0 "Circuit Engines" pass
