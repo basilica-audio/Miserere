@@ -14,7 +14,7 @@ v2 replaced v1's topology entirely: v1 processed the "direct bus" by default and
 
 ## Build & test
 ```sh
-export CPM_SOURCE_CACHE="$HOME/.cache/CPM"      # shared JUCE 8.0.14 + Catch2 cache
+export CPM_SOURCE_CACHE="$HOME/.cache/CPM"      # shared JUCE 8.0.18-security + Catch2 cache
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --target Tests Miserere_Standalone --parallel 4
 ctest --test-dir build --output-on-failure
@@ -22,7 +22,7 @@ ctest --test-dir build --output-on-failure
 Release/universal + pluginval + auval run in CI, not locally.
 
 ## Conventions & guardrails
-- JUCE 8.0.14 via CPM · C++20 · AGPLv3 · Pamplejuce `SharedCode` pattern · manufacturer `Yvsv`, plugin code `Msrr`, `com.yvesvogl.miserere`.
+- JUCE 8.0.18-security via CPM · C++20 · AGPLv3 · Pamplejuce `SharedCode` pattern · manufacturer `Yvsv`, plugin code `Msrr`, `com.yvesvogl.miserere`.
 - **Real-time safety:** no alloc/lock/file-IO/logging on the audio thread; allocate in `prepareToPlay`; `reset()` clears ALL state (suite review finding: missing resets ship real bugs); `ScopedNoDenormals`; smoothed params.
 - **Filter coefficients on the audio thread:** use `juce::dsp::IIR::ArrayCoefficients` (stack, no heap) — `Coefficients::make*` allocates and is a known suite-wide review finding.
 - **Guard oversized blocks in Release builds** (real clamp, not only `jassert` — asserts compile out).
