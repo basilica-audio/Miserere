@@ -27,6 +27,14 @@ Audition switches are now released up to about 33 ms later.*
 - Automating an Audition switch no longer notifies the host from the audio thread.
 - A session containing a non-finite parameter value now loads that parameter's default.
 
+### Fixed - Slap Time glides while it moves (#58)
+
+*Sound-changing at non-neutral settings: **yes**, but only while Slap Time is changing. A static
+Slap Time renders exactly as before.*
+
+- The delay time was updated once per host block, so automating or turning Slap Time stepped the
+  read position at block boundaries. It now moves every sample.
+
 ### Security
 
 - **JUCE bumped from 8.0.14 to 8.0.18-security.** The four upstream releases since 8.0.14 are
