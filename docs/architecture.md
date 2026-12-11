@@ -191,8 +191,9 @@ auditioned, ONLY the auditioned (unmuted) bus(ses) reach the output, and the dir
 itself is excluded too (Audition isolates exactly what it names - the same signal-flow rule
 as v1's Solo, renamed per the brief's framing that this technique should never be judged in
 solo except for this explicit diagnostic purpose). Audition *exclusivity* is parameter-level
-behaviour enforced in `PluginProcessor` via an APVTS listener with a reentrancy guard, same
-pattern as v1's solo-exclusivity listener.
+behaviour enforced in `PluginProcessor` via an APVTS listener. A change made on the message
+thread releases the other auditions at once. A change from any other thread (host automation)
+is published through an atomic and applied by a 30 Hz message-thread timer.
 
 ### Oversized-block guard, NaN/Inf policy
 
