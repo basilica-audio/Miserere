@@ -7,6 +7,7 @@
 
 #include <limits>
 #include <new>
+#include <thread>
 
 // Real-time-safety guarantee: processBlock() must not touch the heap once
 // prepareToPlay() has completed (docs/architecture.md, CLAUDE.md). Exercises
@@ -348,4 +349,29 @@ TEST_CASE ("The overflow recovery path performs zero heap allocations", "[robust
     const auto allocations = AllocationGuard::allocationCount();
 
     CHECK (allocations == 0);
+}
+
+// Issue #58: APVTS runs parameter listeners on the thread that changed the
+// value. Off the message thread the audition listener may only publish a flag.
+TEST_CASE ("Audition changes off the message thread are deferred", "[audition][exclusivity][realtime]")
+{
+    MiserereAudioProcessor processor;
+
+    auto* crush = processor.apvts.getParameter (ParamIDs::crushAudition);
+    auto* slap = processor.apvts.getParameter (ParamIDs::slapAudition);
+    REQUIRE (crush != nullptr);
+    REQUIRE (slap != nullptr);
+
+    crush->setValueNotifyingHost (1.0f);
+
+    std::thread automation ([slap] { slap->setValueNotifyingHost (1.0f); });
+    automation.join();
+
+    // Not released from the foreign thread...
+    CHECK (crush->getValue() >= 0.5f);
+
+    // ...but from the message thread (the processor's timer does this).
+    processor.applyPendingAuditionExclusivity();
+    CHECK (crush->getValue() < 0.5f);
+    CHECK (slap->getValue() >= 0.5f);
 }

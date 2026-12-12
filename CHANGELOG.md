@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An extreme sample on the input or the sidechain key can no longer leave the Direct FET shut or a
   de-esser reducing permanently.
 
+### Fixed - audition automation and hostile session data (#58)
+
+*Sound-changing at non-neutral settings: no. When a host automates an Audition switch, the other
+Audition switches are now released up to about 33 ms later.*
+
+- Automating an Audition switch no longer notifies the host from the audio thread.
+- A session containing a non-finite parameter value now loads that parameter's default.
+
 ### Security
 
 - **JUCE bumped from 8.0.14 to 8.0.18-security.** The four upstream releases since 8.0.14 are

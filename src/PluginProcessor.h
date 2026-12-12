@@ -15,7 +15,8 @@
 // docs/architecture.md for the signal-flow diagram and docs/design-brief.md
 // for the binding v2 spec.
 class MiserereAudioProcessor final : public juce::AudioProcessor,
-                                      private juce::AudioProcessorValueTreeState::Listener
+                                      private juce::AudioProcessorValueTreeState::Listener,
+                                      private juce::Timer
 {
 public:
     MiserereAudioProcessor();
@@ -74,16 +75,22 @@ public:
     float getSandGainReductionDb() const noexcept { return engine.getSandGainReductionDb(); }
     float getLimiterGainReductionDb() const noexcept { return engine.getLimiterGainReductionDb(); }
 
+    // Releases the other auditions for a change that arrived off the message
+    // thread. Message thread only; the internal timer calls it, tests may too.
+    void applyPendingAuditionExclusivity();
+
 private:
     //==============================================================================
     // Audition exclusivity (brief: "exclusive Audition"): engaging one
     // bus's audition releases the other three, enforced here at the
     // parameter level via this APVTS listener (the engine itself resolves
-    // whatever flag combination it is given - see MiserereEngine.h). The
-    // reentrancy guard stops the cascade of setValueNotifyingHost() calls
-    // from re-triggering this handler for the auditions it is itself
-    // clearing.
+    // whatever flag combination it is given - see MiserereEngine.h). APVTS
+    // calls this on the thread that changed the parameter, which for host
+    // automation is the audio thread, so only a message-thread change is
+    // acted on here; anything else is left for the timer.
     void parameterChanged (const juce::String& parameterId, float newValue) override;
+    void timerCallback() override { applyPendingAuditionExclusivity(); }
+    void releaseOtherAuditions (int keptBus);
 
     // Pushes every APVTS value into the engine. Called from prepareToPlay()
     // (so the first block after a session load already reflects the real
@@ -151,7 +158,8 @@ private:
     // Release builds.
     int preparedBlockSize = 0;
 
-    std::atomic<bool> auditionExclusivityGuard { false };
+    // Bus whose audition was engaged off the message thread, or -1.
+    std::atomic<int> pendingAuditionBus { -1 };
 
     // Raw atomic pointers into the APVTS-managed parameter values, resolved
     // once at construction time so processBlock() never has to search for

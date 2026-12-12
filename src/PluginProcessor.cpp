@@ -17,6 +17,12 @@ namespace
     // for their own transition ramps.
     constexpr double bypassCrossfadeDurationSeconds = 0.02;
 
+    // In bus order (Crush, Sandwich, Spread, Slap).
+    constexpr const char* auditionParameterIds[] = { ParamIDs::crushAudition, ParamIDs::sandAudition,
+                                                     ParamIDs::spreadAudition, ParamIDs::slapAudition };
+
+    constexpr int auditionTimerHz = 30;
+
     // Maps an AudioParameterChoice's raw (float) index into a concrete
     // value table, clamped defensively.
     template <size_t N>
@@ -220,16 +226,15 @@ MiserereAudioProcessor::MiserereAudioProcessor()
 
     static constexpr const char* levelIds[] = { ParamIDs::crushLevel, ParamIDs::sandLevel, ParamIDs::spreadLevel, ParamIDs::slapLevel };
     static constexpr const char* muteIds[] = { ParamIDs::crushMute, ParamIDs::sandMute, ParamIDs::spreadMute, ParamIDs::slapMute };
-    static constexpr const char* auditionIds[] = { ParamIDs::crushAudition, ParamIDs::sandAudition, ParamIDs::spreadAudition, ParamIDs::slapAudition };
 
     for (int bus = 0; bus < MiserereEngine::numBusses; ++bus)
     {
         busLevelDb[static_cast<size_t> (bus)] = apvts.getRawParameterValue (levelIds[bus]);
         busMuteFlag[static_cast<size_t> (bus)] = apvts.getRawParameterValue (muteIds[bus]);
-        busAuditionFlag[static_cast<size_t> (bus)] = apvts.getRawParameterValue (auditionIds[bus]);
+        busAuditionFlag[static_cast<size_t> (bus)] = apvts.getRawParameterValue (auditionParameterIds[bus]);
 
         // Audition exclusivity listener (see parameterChanged()).
-        apvts.addParameterListener (auditionIds[bus], this);
+        apvts.addParameterListener (auditionParameterIds[bus], this);
     }
 
     jassert (inTrimDb != nullptr && outTrimDb != nullptr && bypassFlag != nullptr && bypassParameter != nullptr);
@@ -270,13 +275,16 @@ MiserereAudioProcessor::MiserereAudioProcessor()
     // ParameterLayout defaults exactly, so this is a no-op on a machine
     // with no user presets yet.
     presetManager.applyStartupDefault();
+
+    startTimerHz (auditionTimerHz);
 }
 
 MiserereAudioProcessor::~MiserereAudioProcessor()
 {
-    static constexpr const char* auditionIds[] = { ParamIDs::crushAudition, ParamIDs::sandAudition, ParamIDs::spreadAudition, ParamIDs::slapAudition };
 
-    for (const auto* auditionId : auditionIds)
+    stopTimer();
+
+    for (const auto* auditionId : auditionParameterIds)
         apvts.removeParameterListener (auditionId, this);
 }
 
@@ -289,31 +297,58 @@ juce::AudioProcessorValueTreeState::ParameterLayout MiserereAudioProcessor::crea
 //==============================================================================
 void MiserereAudioProcessor::parameterChanged (const juce::String& parameterId, float newValue)
 {
-    // Audition exclusivity: when an audition engages, release every other
-    // bus's audition. The guard stops the setValueNotifyingHost() cascade
-    // from re-entering this handler for the auditions being cleared.
-    //
-    // Known limitation (documented in docs/architecture.md): if a host
-    // automates two auditions on in the same gesture, this listener
-    // resolves them in callback order - fine for the intended "click
-    // Audition on a different bus" workflow, and the engine stays
-    // well-defined for any combination regardless.
-    if (newValue < 0.5f || auditionExclusivityGuard.exchange (true))
+    // Releases are ignored, which also stops releaseOtherAuditions() from
+    // re-entering through its own setValueNotifyingHost() calls.
+    if (newValue < 0.5f)
         return;
 
-    static constexpr const char* auditionIds[] = { ParamIDs::crushAudition, ParamIDs::sandAudition, ParamIDs::spreadAudition, ParamIDs::slapAudition };
+    int engagedBus = -1;
 
-    for (const auto* auditionId : auditionIds)
+    for (int bus = 0; bus < MiserereEngine::numBusses; ++bus)
+        if (parameterId.compare (auditionParameterIds[bus]) == 0)
+            engagedBus = bus;
+
+    if (engagedBus < 0)
+        return;
+
+    // Host notification is not allowed on the audio thread: publish the bus
+    // and let the message thread do it. If a host automates two auditions on
+    // before that happens, the last one wins; the engine is well-defined for
+    // any combination in the meantime.
+    if (! juce::MessageManager::existsAndIsCurrentThread())
     {
-        if (parameterId == auditionId)
+        pendingAuditionBus.store (engagedBus);
+        return;
+    }
+
+    pendingAuditionBus.store (-1);
+    releaseOtherAuditions (engagedBus);
+}
+
+void MiserereAudioProcessor::applyPendingAuditionExclusivity()
+{
+    const auto bus = pendingAuditionBus.exchange (-1);
+
+    if (bus < 0)
+        return;
+
+    // The audition may have been released again in the meantime.
+    if (auto* param = apvts.getParameter (auditionParameterIds[bus]))
+        if (param->getValue() >= 0.5f)
+            releaseOtherAuditions (bus);
+}
+
+void MiserereAudioProcessor::releaseOtherAuditions (int keptBus)
+{
+    for (int bus = 0; bus < MiserereEngine::numBusses; ++bus)
+    {
+        if (bus == keptBus)
             continue;
 
-        if (auto* param = apvts.getParameter (auditionId))
+        if (auto* param = apvts.getParameter (auditionParameterIds[bus]))
             if (param->getValue() >= 0.5f)
                 param->setValueNotifyingHost (0.0f);
     }
-
-    auditionExclusivityGuard.store (false);
 }
 
 //==============================================================================
@@ -760,7 +795,19 @@ void MiserereAudioProcessor::setStateInformation (const void* data, int sizeInBy
     if (xmlState == nullptr || ! xmlState->hasTagName (apvts.state.getType()))
         return;
 
-    const auto incoming = juce::ValueTree::fromXml (*xmlState);
+    auto incoming = juce::ValueTree::fromXml (*xmlState);
+
+    // The chunk is untrusted. A NaN value would pass APVTS's range clamp and
+    // reach the DSP, so non-finite values are dropped here and the parameter
+    // falls back to its default below.
+    for (int i = incoming.getNumChildren(); --i >= 0;)
+    {
+        const auto child = incoming.getChild (i);
+
+        if (child.hasProperty ("value")
+            && ! std::isfinite (static_cast<float> (child.getProperty ("value").toString().getDoubleValue())))
+            incoming.removeChild (i, nullptr);
+    }
 
     // Explicit reset of ABSENT parameters (binding, v0.5.0 brief section
     // 4): JUCE 8.0.14's replaceState() has NO default-fill - for any
