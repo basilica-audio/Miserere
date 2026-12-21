@@ -101,12 +101,13 @@ TEST_CASE ("Sidechain bus: layouts accepted are exactly disabled / mono / stereo
             CHECK (processor.checkBusesLayoutSupported (makeLayout (main, key)));
         }
 
-    // Mismatched main in/out still refused.
+    // Stereo in / mono out is still refused (mono in / stereo out is not:
+    // see MonoToStereoTests.cpp).
     {
         juce::AudioProcessor::BusesLayout mismatched;
-        mismatched.inputBuses.add (mono);
+        mismatched.inputBuses.add (stereo);
         mismatched.inputBuses.add (disabled);
-        mismatched.outputBuses.add (stereo);
+        mismatched.outputBuses.add (mono);
         CHECK_FALSE (processor.checkBusesLayoutSupported (mismatched));
     }
 

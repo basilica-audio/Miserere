@@ -534,6 +534,8 @@ void MiserereAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     // thread.
     bypassDryBuffer.setSize (static_cast<int> (spec.numChannels), juce::jmax (1, samplesPerBlock));
     bypassDryBuffer.clear();
+    keyScratchBuffer.setSize (2, juce::jmax (1, samplesPerBlock));
+    keyScratchBuffer.clear();
 
     // Primed to the CURRENT bypass state rather than always starting from
     // "wet", so a session saved while bypassed - or a host that reads the
@@ -572,7 +574,9 @@ bool MiserereAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
     if (mainOut != mono && mainOut != stereo)
         return false;
 
-    if (mainOut != mainIn)
+    // In == out, or mono in / stereo out (a mono vocal track that wants the
+    // width of SPREAD and the stereo slap).
+    if (mainOut != mainIn && ! (mainIn == mono && mainOut == stereo))
         return false;
 
     // External sidechain (issue #23): entirely optional. Disabled (the
@@ -607,10 +611,10 @@ void MiserereAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const auto mainNumInputChannels = getMainBusNumInputChannels();
     const auto mainNumOutputChannels = getMainBusNumOutputChannels();
 
-    // The main buses are constrained to in == out (mono or stereo), so this
-    // is normally a no-op, but it's cheap insurance against stray channels.
-    for (auto channel = mainNumInputChannels; channel < mainNumOutputChannels; ++channel)
-        mainBuffer.clear (channel, 0, mainBuffer.getNumSamples());
+    // Mono in / stereo out: the second output channel is fed from the first
+    // input channel, chunk by chunk below. It shares its memory with the first
+    // sidechain channel, so it must not be written before the key is copied.
+    const auto duplicateMonoInput = mainNumInputChannels == 1 && mainNumOutputChannels == 2;
 
     // Issue #41: bypass is a crossfade (bypassWetMix, advanced one step per
     // sample in applyBypassCrossfade()) between the engine below - which
@@ -671,6 +675,29 @@ void MiserereAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         const auto chunkChannels = juce::jmin (chunk.getNumChannels(),
                                                static_cast<size_t> (bypassDryBuffer.getNumChannels()));
 
+        const auto hasKey = keyBlock.getNumChannels() > 0 && offset + chunkLength <= keyBlock.getNumSamples();
+        juce::dsp::AudioBlock<const float> keyChunk;
+
+        if (hasKey)
+            keyChunk = keyBlock.getSubBlock (offset, chunkLength);
+
+        if (duplicateMonoInput && chunk.getNumChannels() > 1)
+        {
+            if (hasKey)
+            {
+                const auto keyChannels = juce::jmin (keyChunk.getNumChannels(),
+                                                     static_cast<size_t> (keyScratchBuffer.getNumChannels()));
+                auto scratch = juce::dsp::AudioBlock<float> (keyScratchBuffer)
+                                   .getSubBlock (0, chunkLength)
+                                   .getSubsetChannelBlock (0, keyChannels);
+                scratch.copyFrom (keyChunk.getSubsetChannelBlock (0, keyChannels));
+                keyChunk = scratch;
+            }
+
+            juce::FloatVectorOperations::copy (chunk.getChannelPointer (1), chunk.getChannelPointer (0),
+                                               static_cast<int> (chunkLength));
+        }
+
         // Issue #41: snapshot the untouched input before engine.process()
         // mutates `chunk` (i.e. this region of the host's own buffer) in
         // place with the wet signal.
@@ -701,9 +728,8 @@ void MiserereAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
         // The key is chunked in lockstep with the audio so a keyed detector
         // sees exactly the samples that belong to the chunk it is judging.
-        if (keyBlock.getNumChannels() > 0 && offset + chunkLength <= keyBlock.getNumSamples())
+        if (hasKey)
         {
-            const auto keyChunk = keyBlock.getSubBlock (offset, chunkLength);
             engine.process (chunk, &keyChunk);
         }
         else
@@ -720,6 +746,19 @@ void MiserereAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         auto wetChunk = chunk.getSubsetChannelBlock (0, chunkChannels);
         applyBypassCrossfade (juce::dsp::AudioBlock<const float> (dryChunk), wetChunk);
     }
+}
+
+void MiserereAudioProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    // The base class would clear the second output of a mono-in/stereo-out
+    // instance (or leave the sidechain key in it).
+    if (getMainBusNumInputChannels() == 1 && getMainBusNumOutputChannels() == 2 && buffer.getNumChannels() > 1)
+    {
+        buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
+        return;
+    }
+
+    juce::AudioProcessor::processBlockBypassed (buffer, midi);
 }
 
 void MiserereAudioProcessor::applyBypassCrossfade (const juce::dsp::AudioBlock<const float>& dry,

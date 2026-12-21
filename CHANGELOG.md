@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - mono in / stereo out
+
+*Sound-changing at non-neutral settings: no. Existing mono and stereo instances render as before.*
+
+- Miserere can now be inserted on a mono track with a stereo output, so SPREAD and the stereo slap
+  have somewhere to go.
+
 ### Fixed - one non-finite input sample no longer silences the plugin (#57)
 
 *Sound-changing at non-neutral settings: no. Finite input renders exactly as before.*

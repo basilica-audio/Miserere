@@ -30,6 +30,8 @@ public:
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
 
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using juce::AudioProcessor::processBlockBypassed;
 
     //==============================================================================
     juce::AudioProcessorEditor* createEditor() override;
@@ -150,6 +152,8 @@ private:
     // dry signal applyBypassCrossfade() blends against the engine output.
     // Sized in prepareToPlay(), never resized on the audio thread.
     juce::AudioBuffer<float> bypassDryBuffer;
+    // Holds the sidechain key while a mono input is spread over two outputs.
+    juce::AudioBuffer<float> keyScratchBuffer;
 
     // Oversized-block guard: hosts are expected never to exceed the block
     // size promised to prepareToPlay(), but if one does, processBlock()
